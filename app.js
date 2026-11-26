@@ -530,6 +530,7 @@ function drawList(sessions) {
   for (const s of sessions) {
     const li = document.createElement('li');
     const left = document.createElement('div');
+    left.style.minWidth = '0';
     const t = document.createElement('div');
     t.className = 't';
     t.textContent = s.title || `${s.kind || '녹음'} ${fmtDate(s.startedAt)}`;
@@ -537,19 +538,59 @@ function drawList(sessions) {
     sub.className = 's';
     sub.textContent = `${fmtDate(s.startedAt)} · ${fmt(s.durationSec || 0)}`;
     left.append(t, sub);
+
+    const j = serverStatus[s.driveFileId] || {};
+    // 오류·경고 문구를 목록에 바로 보여 주기
+    let note = '';
+    let noteCls = '';
+    if (s.status === 'sent' && j.step === 'error') {
+      note = '⚠ ' + (j.error || '알 수 없는 오류') + (j.failedStep ? ` (멈춘 단계: ${j.failedStep})` : '');
+      noteCls = 'err';
+    } else if (s.status === 'sent' && j.warn) {
+      note = '⏳ ' + j.warn;
+      noteCls = 'warn';
+    } else if (s.status !== 'sent' && s.lastError) {
+      note = '⏳ ' + s.lastError + ' (자동으로 다시 시도해요)';
+      noteCls = 'warn';
+    }
+    if (note) {
+      const n = document.createElement('div');
+      n.className = 'note ' + noteCls;
+      n.textContent = note;
+      left.appendChild(n);
+    }
+
     const [cls, label, href] = badgeFor(s);
     let b;
     if (cls === 'link') { b = document.createElement('a'); b.href = href; b.target = '_blank'; b.rel = 'noopener'; }
     else b = document.createElement('span');
     b.className = 'badge ' + (cls === 'link' ? '' : cls);
     b.textContent = label;
-    if (cls === 'err') b.title = (serverStatus[s.driveFileId] || {}).error || '';
-    if (s.lastError && s.status !== 'sent') {
+    if (cls === 'err') {
+      b.textContent = '분석 오류 · 다시';
       b.style.cursor = 'pointer';
-      b.onclick = () => { toast('마지막 오류: ' + s.lastError + ' · 다시 시도할게요', 5000); processQueue(); };
+      b.onclick = () => retryAnalysis(s, j);
+    } else if (s.lastError && s.status !== 'sent') {
+      b.style.cursor = 'pointer';
+      b.onclick = () => { toast('다시 시도할게요', 3000); processQueue(); };
     }
     li.append(left, b);
     ul.appendChild(li);
+  }
+}
+
+async function retryAnalysis(s, j) {
+  const msg = `이유: ${j.error || '알 수 없음'}` + (j.failedStep ? `\n멈춘 단계: ${j.failedStep}` : '') +
+    (j.errorRaw ? `\n\n(자세한 내용) ${j.errorRaw.slice(0, 200)}` : '') +
+    '\n\n음성 파일은 Drive에 그대로 있어요.\n원인을 해결했다면 멈춘 단계부터 다시 분석할까요?';
+  if (!window.confirm(msg)) return;
+  try {
+    await api('retry', { fileId: s.driveFileId });
+    serverStatus[s.driveFileId] = { step: 'queued', label: '다시 시도 대기' };
+    toast('다시 분석을 요청했어요');
+    renderList();
+  } catch (e) {
+    toast('요청 실패: ' + e.message, 5000);
   }
 }
 

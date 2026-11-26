@@ -44,6 +44,9 @@
     display: flex; justify-content: space-between; gap: 10px; align-items: center; }
   #list .t { font-size: 15px; font-weight: 600; word-break: keep-all; }
   #list .s { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .note { font-size: 12px; margin-top: 6px; line-height: 1.45; word-break: keep-all; }
+  .note.err { color: #ff8b8f; }
+  .note.warn { color: var(--yellow); }
   .badge { font-size: 12px; padding: 4px 8px; border-radius: 999px; background: var(--line); white-space: nowrap; }
   .badge.ok { background: #143a28; color: var(--green); }
   .badge.wait { background: #3a3214; color: var(--yellow); }
@@ -175,9 +178,9 @@
     <div class="card">
       <h3>연결 설정</h3>
       <label for="urlInput">Apps Script 웹앱 주소</label>
-      <input type="url" id="urlInput" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+      <input type="url" id="urlInput" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
       <label for="keyInput">비밀키 (Apps Script 실행 기록에 나온 값)</label>
-      <input type="password" id="keyInput" autocomplete="off">
+      <input type="text" id="keyInput" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
       <div id="testResult" class="small"></div>
       <div class="actions">
         <button id="testBtn">연결 테스트</button>
