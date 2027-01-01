@@ -594,9 +594,132 @@ async function retryAnalysis(s, j) {
   }
 }
 
+/* ---------------- 녹음 파일 가져오기 (애플워치·아이폰 음성 메모 등) ----------------
+ * 휴대폰에서 앱 녹음과 똑같은 16kHz 32kbps MP3로 바꿔서 저장 → 이후 업로드·분석은 기존 흐름 그대로 */
+function setImportUI(pct, msg) {
+  $('importPct').textContent = pct + '%';
+  if (msg) $('importMsg').innerHTML = msg;
+}
+
+async function decodeAudioFile(file) {
+  const buf = await file.arrayBuffer();
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const ctx = new OAC(1, RATE, RATE); // 16kHz로 바로 풀어서 메모리를 아낌
+  return new Promise((resolve, reject) => {
+    const p = ctx.decodeAudioData(buf, resolve, reject);
+    if (p && p.then) p.then(resolve, reject);
+  });
+}
+
+function guessStartedAt(file, durationSec) {
+  // 음성 메모 파일 이름에 날짜·시간이 있으면 사용 (예: "20261203 143015.m4a", "2026-12-03 14.30")
+  const m = file.name.match(/(20\d{2})[-. ]?(\d{2})[-. ]?(\d{2})[ _T-]?(\d{2})[:. ]?(\d{2})/);
+  if (m) {
+    const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    if (!isNaN(d) && d.getTime() <= Date.now()) return d.getTime();
+  }
+  const end = file.lastModified || Date.now();
+  return end - Math.round(durationSec * 1000);
+}
+
+function fileTitle(name) {
+  const base = name.replace(/\.[^.]+$/, '').trim();
+  if (!base || /^(새로운 녹음|New Recording|Recording|녹음)\s*\d*$/i.test(base) || /^[\d\s._-]+$/.test(base)) return '';
+  return base;
+}
+
+async function importFile(file) {
+  if (rec) { toast('녹음 중에는 가져올 수 없어요'); return; }
+  if (file.size > 300 * 1024 * 1024) { toast('파일이 너무 커요 (300MB 이하만 가능)', 5000); return; }
+  $('importing').classList.remove('hidden');
+  setImportUI(0, '파일을 읽고 있어요.<br>끝날 때까지 이 화면을 켜 두세요.');
+  let wake = null;
+  try { if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  const id = 'f' + Date.now();
+  try {
+    let audio;
+    try {
+      audio = await decodeAudioFile(file);
+    } catch (e) {
+      console.error(e);
+      throw new Error('이 파일 형식을 읽지 못했어요. 음성 메모(m4a), mp3, wav 파일을 골라 주세요.');
+    }
+    const total = audio.length;
+    const durationSec = total / RATE;
+    if (durationSec < 1) throw new Error('소리가 거의 없는 파일이에요.');
+    const chans = [];
+    for (let c = 0; c < audio.numberOfChannels; c++) chans.push(audio.getChannelData(c));
+
+    const title = fileTitle(file.name);
+    const session = {
+      id, startedAt: guessStartedAt(file, durationSec), status: 'importing',
+      durationSec, seq: 0, gaps: [], kind: null, title: title || null, metaReady: false, imported: true,
+    };
+    await putSession(session);
+
+    const encoder = new lamejs.Mp3Encoder(1, RATE, KBPS);
+    const BLOCK = 1152 * 20;             // 한 번에 인코딩할 샘플 수
+    const CHUNK_SAMPLES = RATE * 60;     // 1분 분량마다 휴대폰에 저장
+    const pcm = new Int16Array(BLOCK);
+    let parts = [], partSamples = 0, lastYield = Date.now();
+    const saveParts = async (final) => {
+      if (final) { const tail = encoder.flush(); if (tail.length) parts.push(new Uint8Array(tail)); }
+      const len = parts.reduce((a, p) => a + p.length, 0);
+      if (len) {
+        const bytes = new Uint8Array(len);
+        let o = 0;
+        for (const p of parts) { bytes.set(p, o); o += p.length; }
+        session.seq += 1;
+        await putChunk({ sessionId: id, seq: session.seq, data: bytes.buffer });
+      }
+      parts = []; partSamples = 0;
+    };
+    for (let i = 0; i < total; i += BLOCK) {
+      const n = Math.min(BLOCK, total - i);
+      for (let k = 0; k < n; k++) {
+        let v = 0;
+        for (const ch of chans) v += ch[i + k];
+        v /= chans.length;
+        v = v < -1 ? -1 : v > 1 ? 1 : v;
+        pcm[k] = v < 0 ? v * 0x8000 : v * 0x7fff;
+      }
+      const out = encoder.encodeBuffer(n === BLOCK ? pcm : pcm.subarray(0, n));
+      if (out.length) parts.push(new Uint8Array(out));
+      partSamples += n;
+      if (partSamples >= CHUNK_SAMPLES) await saveParts(false);
+      if (Date.now() - lastYield > 120) {
+        setImportUI(Math.floor((i / total) * 100), `${fmt(durationSec)} 길이 녹음을 변환하고 있어요.<br>끝날 때까지 이 화면을 켜 두세요.`);
+        await sleep(0);
+        lastYield = Date.now();
+      }
+    }
+    await saveParts(true);
+    session.status = 'stopped';
+    await putSession(session);
+    setImportUI(100);
+    $('importing').classList.add('hidden');
+    openSaveSheet(id);
+    if (title) $('titleInput').value = title;
+  } catch (e) {
+    console.error(e);
+    $('importing').classList.add('hidden');
+    try { await deleteChunks(id); await deleteSessionMeta(id); } catch (_) {}
+    const msg = /memory|allocat/i.test(e.message || '') ? '녹음이 너무 길어 휴대폰 메모리가 부족해요. 더 짧게 나눠 주세요.' : e.message;
+    toast('가져오기 실패: ' + msg, 7000);
+    renderList();
+  } finally {
+    try { if (wake) wake.release(); } catch (e) {}
+  }
+}
+
 /* ---------------- 시작 시 복구 ---------------- */
 let recoverId = null;
 async function checkRecovery() {
+  // 변환 도중 앱이 꺼진 가져오기는 지우고 다시 가져오게 함
+  for (const s of (await allSessions()).filter((x) => x.status === 'importing')) {
+    await deleteChunks(s.id); await deleteSessionMeta(s.id);
+    toast('변환 중 멈춘 가져오기가 있어 지웠어요. 파일을 다시 가져와 주세요.', 6000);
+  }
   const sessions = (await allSessions()).filter((s) => s.status === 'recording').sort((a, b) => b.startedAt - a.startedAt);
   // 가장 최근 것만 '이어서 녹음' 제안, 더 오래된 것은 바로 저장 처리
   for (const s of sessions.slice(1)) { s.status = 'stopped'; s.metaReady = true; s.kind = s.kind || '수업'; await putSession(s); }
@@ -609,6 +732,8 @@ async function checkRecovery() {
 
 /* ---------------- 이벤트 ---------------- */
 $('startBtn').addEventListener('click', () => startRecording());
+$('importBtn').addEventListener('click', () => { $('fileInput').value = ''; $('fileInput').click(); });
+$('fileInput').addEventListener('change', () => { const f = $('fileInput').files[0]; if (f) importFile(f); });
 $('recoverContinue').addEventListener('click', () => { const id = recoverId; recoverId = null; startRecording(id); });
 $('recoverFinish').addEventListener('click', async () => {
   const s = await getSession(recoverId);

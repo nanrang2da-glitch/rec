@@ -99,6 +99,12 @@
   .card .actions button.primary { background: var(--blue); color: #fff; }
   #uploadStatus { font-size: 13px; color: var(--muted); margin-top: 12px; }
   .small { font-size: 12px; color: var(--muted); line-height: 1.6; margin-top: 8px; }
+  #importBtn { margin-top: 22px; height: 46px; padding: 0 20px; border-radius: 999px; background: var(--panel);
+    border: 1px solid var(--line); font-size: 15px; font-weight: 600; }
+  #importing { position: fixed; inset: 0; z-index: 45; background: rgba(17,19,23,.97); display: flex;
+    flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+  #importing p { color: var(--muted); line-height: 1.6; word-break: keep-all; }
+  #importPct { font-size: 48px; font-weight: 300; font-variant-numeric: tabular-nums; margin: 10px 0; }
   #toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     background: #2a2e36; padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 100; max-width: 90%; }
 </style>
@@ -125,6 +131,9 @@
     <div class="rec-wrap">
       <button id="startBtn">녹음 시작</button>
       <div class="hint">녹음 중에는 화면을 켜 둔 채로 두세요.<br>전화가 와도 녹음된 부분은 지켜지고, 통화 후 이어서 녹음돼요.</div>
+      <button id="importBtn">⌚ 녹음 파일 가져오기</button>
+      <input type="file" id="fileInput" accept="audio/*,.m4a,.mp3,.wav,.aac,.caf" class="hidden">
+      <div class="hint">애플워치·아이폰 '음성 메모'로 녹음한 파일도 똑같이 저장하고 분석해요.</div>
     </div>
     <h2>최근 녹음</h2>
     <ul id="list"></ul>
@@ -150,6 +159,13 @@
     <p id="interruptedMsg">전화나 다른 앱 때문에 마이크가 끊겼어요.<br>지금까지 녹음된 부분은 저장돼 있어요.</p>
     <button class="big primary" id="resumeBtn">이어서 녹음</button>
     <button class="big secondary" id="finishFromInterruptBtn">여기까지 저장</button>
+  </section>
+
+  <!-- 파일 가져오기 진행 -->
+  <section id="importing" class="hidden">
+    <h3 style="margin:0 0 6px;font-size:22px">녹음 파일 변환 중</h3>
+    <div id="importPct">0%</div>
+    <p id="importMsg">파일을 읽고 있어요.<br>끝날 때까지 이 화면을 켜 두세요.</p>
   </section>
 
   <!-- 종료 후 정보 입력 -->
